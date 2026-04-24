@@ -48,3 +48,23 @@ func withVersion(ctx context.Context) context.Context {
 	copied.Set(rpctypes.MetadataClientAPIVersionKey, version.APIVersion)
 	return metadata.NewOutgoingContext(ctx, copied)
 }
+
+// withClientSource embeds client source identifier in the gRPC metadata.
+func withClientSource(ctx context.Context, source string) context.Context {
+	if source == "" {
+		return ctx
+	}
+	md, ok := metadata.FromOutgoingContext(ctx)
+	if !ok {
+		md = metadata.Pairs(rpctypes.MetadataClientSourceKey, source)
+		return metadata.NewOutgoingContext(ctx, md)
+	}
+	copied := md.Copy()
+	// Allow higher-level callers to override source per request/session by
+	// pre-populating metadata in context.
+	if existing := copied.Get(rpctypes.MetadataClientSourceKey); len(existing) > 0 && existing[0] != "" {
+		return ctx
+	}
+	copied.Set(rpctypes.MetadataClientSourceKey, source)
+	return metadata.NewOutgoingContext(ctx, copied)
+}

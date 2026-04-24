@@ -369,6 +369,9 @@ func newClient(cfg *Config) (*Client, error) {
 	}
 
 	ctx, cancel := context.WithCancel(baseCtx)
+	if cfg.Source == "" {
+		cfg.Source = "unlabeled"
+	}
 	client := &Client{
 		conn:     nil,
 		cfg:      *cfg,

@@ -24,6 +24,7 @@ import (
 	"go.etcd.io/etcd/server/v3/lease"
 
 	"go.uber.org/zap"
+	"google.golang.org/grpc/metadata"
 )
 
 type LeaseServer struct {
@@ -108,6 +109,14 @@ func (ls *LeaseServer) LeaseKeepAlive(stream pb.Lease_LeaseKeepAliveServer) (err
 }
 
 func (ls *LeaseServer) leaseKeepAlive(stream pb.Lease_LeaseKeepAliveServer) error {
+	// Extract client source from stream metadata once, reuse for all keepalive messages.
+	source := "unknown"
+	if md, ok := metadata.FromIncomingContext(stream.Context()); ok {
+		if ss := md.Get(rpctypes.MetadataClientSourceKey); len(ss) > 0 {
+			source = ss[0]
+		}
+	}
+
 	for {
 		req, err := stream.Recv()
 		if err == io.EOF {
@@ -122,6 +131,9 @@ func (ls *LeaseServer) leaseKeepAlive(stream pb.Lease_LeaseKeepAliveServer) erro
 			}
 			return err
 		}
+
+		// Count every keepalive request with source label for observability.
+		leaseKeepAlivesWithSource.WithLabelValues(source).Inc()
 
 		// Create header before we sent out the renew request.
 		// This can make sure that the revision is strictly smaller or equal to

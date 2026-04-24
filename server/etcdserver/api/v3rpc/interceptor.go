@@ -16,6 +16,7 @@ package v3rpc
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"time"
 
@@ -61,11 +62,36 @@ func newUnaryInterceptor(s *etcdserver.EtcdServer) grpc.UnaryServerInterceptor {
 			}
 			clientRequests.WithLabelValues("unary", ver).Inc()
 
+			src, ss := "unknown", md.Get(rpctypes.MetadataClientSourceKey)
+			if len(ss) > 0 {
+				src = ss[0]
+			}
+			clientRequestsWithSource.WithLabelValues("unary", ver, src).Inc()
+
+			if src == "unknown" && isEtcdMethod(info.FullMethod) {
+				unknownSourceRequests.WithLabelValues("unary", info.FullMethod).Inc()
+				if peer, ok := peer.FromContext(ctx); ok {
+					var mdKeys []string
+					for k := range md {
+						mdKeys = append(mdKeys, k)
+					}
+					s.Logger().Warn("unknown source unary request",
+						zap.String("method", info.FullMethod),
+						zap.String("remote", peer.Addr.String()),
+						zap.Strings("md-keys", mdKeys),
+					)
+				}
+			}
+
 			if ks := md[rpctypes.MetadataRequireLeaderKey]; len(ks) > 0 && ks[0] == rpctypes.MetadataHasLeader {
 				if s.Leader() == types.ID(raft.None) {
 					return nil, rpctypes.ErrGRPCNoLeader
 				}
 			}
+		} else if isEtcdMethod(info.FullMethod) {
+			clientRequests.WithLabelValues("unary", "unknown").Inc()
+			clientRequestsWithSource.WithLabelValues("unary", "unknown", "unknown").Inc()
+			unknownSourceRequests.WithLabelValues("unary", info.FullMethod).Inc()
 		}
 
 		return handler(ctx, req)
@@ -100,6 +126,13 @@ func logUnaryRequestStats(ctx context.Context, lg *zap.Logger, info *grpc.UnaryS
 	peerInfo, ok := peer.FromContext(ctx)
 	if ok {
 		remote = peerInfo.Addr.String()
+	}
+	// extract client source from metadata
+	clientSource := "unknown"
+	if md, ok := metadata.FromIncomingContext(ctx); ok {
+		if ss := md.Get(rpctypes.MetadataClientSourceKey); len(ss) > 0 {
+			clientSource = ss[0]
+		}
 	}
 	responseType := info.FullMethod
 	var reqCount, respCount int64
@@ -171,18 +204,19 @@ func logUnaryRequestStats(ctx context.Context, lg *zap.Logger, info *grpc.UnaryS
 	}
 
 	if enabledDebugLevel {
-		logGenericRequestStats(lg, startTime, duration, remote, responseType, reqCount, reqSize, respCount, respSize, reqContent)
+		logGenericRequestStats(lg, startTime, duration, remote, clientSource, responseType, reqCount, reqSize, respCount, respSize, reqContent)
 	} else if expensiveRequest {
-		logExpensiveRequestStats(lg, startTime, duration, remote, responseType, reqCount, reqSize, respCount, respSize, reqContent)
+		logExpensiveRequestStats(lg, startTime, duration, remote, clientSource, responseType, reqCount, reqSize, respCount, respSize, reqContent)
 	}
 }
 
-func logGenericRequestStats(lg *zap.Logger, startTime time.Time, duration time.Duration, remote string, responseType string,
+func logGenericRequestStats(lg *zap.Logger, startTime time.Time, duration time.Duration, remote string, clientSource string, responseType string,
 	reqCount int64, reqSize int, respCount int64, respSize int, reqContent string) {
 	lg.Debug("request stats",
 		zap.Time("start time", startTime),
 		zap.Duration("time spent", duration),
 		zap.String("remote", remote),
+		zap.String("client-source", clientSource),
 		zap.String("response type", responseType),
 		zap.Int64("request count", reqCount),
 		zap.Int("request size", reqSize),
@@ -192,12 +226,13 @@ func logGenericRequestStats(lg *zap.Logger, startTime time.Time, duration time.D
 	)
 }
 
-func logExpensiveRequestStats(lg *zap.Logger, startTime time.Time, duration time.Duration, remote string, responseType string,
+func logExpensiveRequestStats(lg *zap.Logger, startTime time.Time, duration time.Duration, remote string, clientSource string, responseType string,
 	reqCount int64, reqSize int, respCount int64, respSize int, reqContent string) {
 	lg.Warn("request stats",
 		zap.Time("start time", startTime),
 		zap.Duration("time spent", duration),
 		zap.String("remote", remote),
+		zap.String("client-source", clientSource),
 		zap.String("response type", responseType),
 		zap.Int64("request count", reqCount),
 		zap.Int("request size", reqSize),
@@ -227,6 +262,16 @@ func newStreamInterceptor(s *etcdserver.EtcdServer) grpc.StreamServerInterceptor
 			}
 			clientRequests.WithLabelValues("stream", ver).Inc()
 
+			src, ssVal := "unknown", md.Get(rpctypes.MetadataClientSourceKey)
+			if len(ssVal) > 0 {
+				src = ssVal[0]
+			}
+			clientRequestsWithSource.WithLabelValues("stream", ver, src).Inc()
+
+			if src == "unknown" && isEtcdMethod(info.FullMethod) {
+				unknownSourceRequests.WithLabelValues("stream", info.FullMethod).Inc()
+			}
+
 			if ks := md[rpctypes.MetadataRequireLeaderKey]; len(ks) > 0 && ks[0] == rpctypes.MetadataHasLeader {
 				if s.Leader() == types.ID(raft.None) {
 					return rpctypes.ErrGRPCNoLeader
@@ -247,6 +292,10 @@ func newStreamInterceptor(s *etcdserver.EtcdServer) grpc.StreamServerInterceptor
 					ctx.Cancel(nil)
 				}()
 			}
+		} else if isEtcdMethod(info.FullMethod) {
+			clientRequests.WithLabelValues("stream", "unknown").Inc()
+			clientRequestsWithSource.WithLabelValues("stream", "unknown", "unknown").Inc()
+			unknownSourceRequests.WithLabelValues("stream", info.FullMethod).Inc()
 		}
 
 		return handler(srv, ss)
@@ -342,4 +391,12 @@ func monitorLeader(s *etcdserver.EtcdServer) *streamsMap {
 	})
 
 	return smap
+}
+
+// isEtcdMethod returns true if the gRPC method belongs to etcd's own services,
+// as opposed to PD or other services that share the same gRPC server.
+func isEtcdMethod(method string) bool {
+	return strings.HasPrefix(method, "/etcdserverpb.") ||
+		strings.HasPrefix(method, "/authpb.") ||
+		strings.HasPrefix(method, "/etcd.apiv3rpc.")
 }

@@ -48,6 +48,33 @@ var (
 	},
 		[]string{"type", "client_api_version"},
 	)
+
+	clientRequestsWithSource = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: "etcd",
+		Subsystem: "server",
+		Name:      "client_requests_with_source_total",
+		Help:      "The total number of client requests per client version and source.",
+	},
+		[]string{"type", "client_api_version", "source"},
+	)
+
+	leaseKeepAlivesWithSource = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: "etcd",
+		Subsystem: "server",
+		Name:      "lease_keepalive_requests_total",
+		Help:      "The total number of lease keepalive requests per source.",
+	},
+		[]string{"source"},
+	)
+
+	unknownSourceRequests = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: "etcd",
+		Subsystem: "server",
+		Name:      "unknown_source_requests_total",
+		Help:      "The total number of requests without client-source, broken down by gRPC method.",
+	},
+		[]string{"type", "method"},
+	)
 )
 
 func init() {
@@ -55,4 +82,7 @@ func init() {
 	prometheus.MustRegister(receivedBytes)
 	prometheus.MustRegister(streamFailures)
 	prometheus.MustRegister(clientRequests)
+	prometheus.MustRegister(clientRequestsWithSource)
+	prometheus.MustRegister(leaseKeepAlivesWithSource)
+	prometheus.MustRegister(unknownSourceRequests)
 }
