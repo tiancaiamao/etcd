@@ -88,5 +88,11 @@ type Config struct {
 	// PermitWithoutStream when set will allow client to send keepalive pings to server without any active streams(RPCs).
 	PermitWithoutStream bool `json:"permit-without-stream"`
 
+	// Source identifies the client source for server-side observability.
+	// It is sent as gRPC metadata header "client-source" with every request.
+	// This allows the etcd server to distinguish which service is sending
+	// requests, useful for diagnosing pressure sources in large clusters.
+	Source string
+
 	// TODO: support custom balancer picker
 }

@@ -19,4 +19,8 @@ var (
 	MetadataHasLeader        = "true"
 
 	MetadataClientAPIVersionKey = "client-api-version"
+
+	// MetadataClientSourceKey is used to identify the source service
+	// that sends the request, e.g., "tidb-ddl-owner", "tidb-stats".
+	MetadataClientSourceKey = "client-source"
 )
