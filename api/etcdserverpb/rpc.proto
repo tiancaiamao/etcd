@@ -821,6 +821,8 @@ message LeaseCheckpointResponse {
 message LeaseKeepAliveRequest {
   // ID is the lease ID for the lease to keep alive.
   int64 ID = 1;
+  // source identifies the keepalive source within the client process.
+  string source = 2;
 }
 
 message LeaseKeepAliveResponse {

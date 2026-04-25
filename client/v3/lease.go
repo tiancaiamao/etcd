@@ -171,6 +171,9 @@ type lessor struct {
 	// firstKeepAliveOnce ensures stream starts after first KeepAlive call.
 	firstKeepAliveOnce sync.Once
 
+	// source identifies this client for keepalive observability.
+	source string
+
 	callOpts []grpc.CallOption
 
 	lg *zap.Logger
@@ -180,6 +183,8 @@ type lessor struct {
 type keepAlive struct {
 	chs  []chan<- *LeaseKeepAliveResponse
 	ctxs []context.Context
+	// source is attached to keepalive requests for this lease.
+	source string
 	// deadline is the time the keep alive channels close if no response
 	deadline time.Time
 	// nextKeepAlive is when to send the next keep alive message
@@ -193,11 +198,17 @@ func NewLease(c *Client) Lease {
 }
 
 func NewLeaseFromLeaseClient(remote pb.LeaseClient, c *Client, keepAliveTimeout time.Duration) Lease {
+	source := "unlabeled"
+	if c != nil && c.cfg.Source != "" {
+		source = c.cfg.Source
+	}
+
 	l := &lessor{
 		donec:                 make(chan struct{}),
 		keepAlives:            make(map[LeaseID]*keepAlive),
 		remote:                remote,
 		firstKeepAliveTimeout: keepAliveTimeout,
+		source:                source,
 		lg:                    c.lg,
 	}
 	if l.firstKeepAliveTimeout == time.Second {
@@ -282,6 +293,7 @@ func (l *lessor) KeepAlive(ctx context.Context, id LeaseID) (<-chan *LeaseKeepAl
 		ka = &keepAlive{
 			chs:           []chan<- *LeaseKeepAliveResponse{ch},
 			ctxs:          []context.Context{ctx},
+			source:        sourceFromCtxOrDefault(ctx, l.source),
 			deadline:      time.Now().Add(l.firstKeepAliveTimeout),
 			nextKeepAlive: time.Now(),
 			donec:         make(chan struct{}),
@@ -417,7 +429,7 @@ func (l *lessor) keepAliveOnce(ctx context.Context, id LeaseID) (karesp *LeaseKe
 		}
 	}()
 
-	err = stream.Send(&pb.LeaseKeepAliveRequest{ID: int64(id)})
+	err = stream.Send(&pb.LeaseKeepAliveRequest{ID: int64(id), Source: sourceFromCtxOrDefault(ctx, l.source)})
 	if err != nil {
 		return nil, toErr(ctx, err)
 	}
@@ -568,19 +580,23 @@ func (l *lessor) deadlineLoop() {
 // sendKeepAliveLoop sends keep alive requests for the lifetime of the given stream.
 func (l *lessor) sendKeepAliveLoop(stream pb.Lease_LeaseKeepAliveClient) {
 	for {
-		var tosend []LeaseID
+		type keepAliveReq struct {
+			id     LeaseID
+			source string
+		}
+		var tosend []keepAliveReq
 
 		now := time.Now()
 		l.mu.Lock()
 		for id, ka := range l.keepAlives {
 			if ka.nextKeepAlive.Before(now) {
-				tosend = append(tosend, id)
+				tosend = append(tosend, keepAliveReq{id: id, source: ka.source})
 			}
 		}
 		l.mu.Unlock()
 
-		for _, id := range tosend {
-			r := &pb.LeaseKeepAliveRequest{ID: int64(id)}
+		for _, req := range tosend {
+			r := &pb.LeaseKeepAliveRequest{ID: int64(req.id), Source: req.source}
 			if err := stream.Send(r); err != nil {
 				// TODO do something with this error?
 				return
@@ -597,6 +613,15 @@ func (l *lessor) sendKeepAliveLoop(stream pb.Lease_LeaseKeepAliveClient) {
 			return
 		}
 	}
+}
+
+func sourceFromCtxOrDefault(ctx context.Context, defaultSource string) string {
+	if md, ok := metadata.FromOutgoingContext(ctx); ok {
+		if ss := md.Get(rpctypes.MetadataClientSourceKey); len(ss) > 0 && ss[0] != "" {
+			return ss[0]
+		}
+	}
+	return defaultSource
 }
 
 func (ka *keepAlive) close() {
