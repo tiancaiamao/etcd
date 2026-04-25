@@ -99,6 +99,7 @@ type Config struct {
 
 	// Source identifies the client source for server-side observability.
 	// It is sent as gRPC metadata header "client-source" with every request.
+	// For lease keepalive, it is also embedded in LeaseKeepAliveRequest.source.
 	// This allows the etcd server to distinguish which service is sending
 	// requests, useful for diagnosing pressure sources in large clusters.
 	Source string

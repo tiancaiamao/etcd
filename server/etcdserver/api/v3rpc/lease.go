@@ -109,11 +109,11 @@ func (ls *LeaseServer) LeaseKeepAlive(stream pb.Lease_LeaseKeepAliveServer) (err
 }
 
 func (ls *LeaseServer) leaseKeepAlive(stream pb.Lease_LeaseKeepAliveServer) error {
-	// Extract client source from stream metadata once, reuse for all keepalive messages.
-	source := "unknown"
+	// Extract stream-level source once for backward compatibility with old clients.
+	streamSource := ""
 	if md, ok := metadata.FromIncomingContext(stream.Context()); ok {
 		if ss := md.Get(rpctypes.MetadataClientSourceKey); len(ss) > 0 {
-			source = ss[0]
+			streamSource = ss[0]
 		}
 	}
 
@@ -132,6 +132,13 @@ func (ls *LeaseServer) leaseKeepAlive(stream pb.Lease_LeaseKeepAliveServer) erro
 			return err
 		}
 
+		source := req.GetSource()
+		if source == "" {
+			source = streamSource
+		}
+		if source == "" {
+			source = "unknown"
+		}
 		// Count every keepalive request with source label for observability.
 		leaseKeepAlivesWithSource.WithLabelValues(source).Inc()
 

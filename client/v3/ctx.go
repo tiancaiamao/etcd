@@ -36,6 +36,21 @@ func WithRequireLeader(ctx context.Context) context.Context {
 	return metadata.NewOutgoingContext(ctx, copied)
 }
 
+// WithClientSource sets client-source metadata on outgoing requests.
+func WithClientSource(ctx context.Context, source string) context.Context {
+	if source == "" {
+		return ctx
+	}
+	md, ok := metadata.FromOutgoingContext(ctx)
+	if !ok {
+		md = metadata.Pairs(rpctypes.MetadataClientSourceKey, source)
+		return metadata.NewOutgoingContext(ctx, md)
+	}
+	copied := md.Copy()
+	copied.Set(rpctypes.MetadataClientSourceKey, source)
+	return metadata.NewOutgoingContext(ctx, copied)
+}
+
 // embeds client version
 func withVersion(ctx context.Context) context.Context {
 	md, ok := metadata.FromOutgoingContext(ctx)
@@ -56,8 +71,7 @@ func withClientSource(ctx context.Context, source string) context.Context {
 	}
 	md, ok := metadata.FromOutgoingContext(ctx)
 	if !ok {
-		md = metadata.Pairs(rpctypes.MetadataClientSourceKey, source)
-		return metadata.NewOutgoingContext(ctx, md)
+		return WithClientSource(ctx, source)
 	}
 	copied := md.Copy()
 	// Allow higher-level callers to override source per request/session by
@@ -65,6 +79,5 @@ func withClientSource(ctx context.Context, source string) context.Context {
 	if existing := copied.Get(rpctypes.MetadataClientSourceKey); len(existing) > 0 && existing[0] != "" {
 		return ctx
 	}
-	copied.Set(rpctypes.MetadataClientSourceKey, source)
-	return metadata.NewOutgoingContext(ctx, copied)
+	return WithClientSource(ctx, source)
 }
